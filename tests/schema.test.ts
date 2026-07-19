@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateDecisionBlock } from "../src/schema";
+import { MAX_DECISIONS_PER_FILE } from "../src/types";
 import type { DecisionItem } from "../src/types";
 
 const makeBaseItem = (): DecisionItem => ({
@@ -72,5 +73,25 @@ describe("validateDecisionBlock", () => {
       },
     ];
     expect(() => validateDecisionBlock({ schemaVersion: 1, items: [item] })).toThrow(/Invalid thread entry/);
+  });
+
+  it("accepts 101 items but rejects more than the configured cap", () => {
+    const accepted = Array.from({ length: 101 }, (_, index) => ({
+      ...makeBaseItem(),
+      id: `dec_ok_${index}`,
+      anchor: { exact: `Alpha ${index}`, pos: index },
+      choices: [{ id: `ch_ok_${index}`, label: "Yes", detail: null }],
+    }));
+    expect(validateDecisionBlock({ schemaVersion: 1, items: accepted }).items).toHaveLength(101);
+
+    const rejected = Array.from({ length: MAX_DECISIONS_PER_FILE + 1 }, (_, index) => ({
+      ...makeBaseItem(),
+      id: `dec_bad_${index}`,
+      anchor: { exact: `Beta ${index}`, pos: index },
+      choices: [{ id: `ch_bad_${index}`, label: "Yes", detail: null }],
+    }));
+    expect(() => validateDecisionBlock({ schemaVersion: 1, items: rejected })).toThrow(
+      /at most 2000 decisions/,
+    );
   });
 });
