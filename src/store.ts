@@ -11,10 +11,10 @@ export const readDecisionBlockForFile = async (vault: Vault, file: TFile): Promi
 export const mutateDecisionFile = async (
   vault: Vault,
   file: TFile,
-  updater: (block: DecisionBlockData) => DecisionBlockData,
+  updater: (block: DecisionBlockData, raw: string) => DecisionBlockData,
 ): Promise<boolean> => {
   const apply = (raw: string): string => {
-    const result = mutateDecisionDocument(raw, updater);
+    const result = mutateDecisionDocument(raw, (block) => updater(block, raw));
     if (!result.ok) {
       throw new Error(result.error ?? "Decision write refused");
     }
