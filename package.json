@@ -1,0 +1,49 @@
+{
+  "name": "decision-blocks",
+  "version": "0.1.0",
+  "description": "Obsidian plugin for same-file, quote-anchored decision tracking.",
+  "main": "main.js",
+  "private": true,
+  "type": "module",
+  "author": "Igor Popov (https://github.com/orsk-moscow)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orsk-moscow/decision-blocks.git"
+  },
+  "homepage": "https://github.com/orsk-moscow/decision-blocks#readme",
+  "bugs": {
+    "url": "https://github.com/orsk-moscow/decision-blocks/issues"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "decision-tracking",
+    "markdown",
+    "local-first",
+    "same-file"
+  ],
+  "scripts": {
+    "build": "node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs watch",
+    "lint": "eslint . --ext .ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "npm run build && node scripts/package-release.mjs",
+    "version": "node scripts/version-bump.mjs"
+  },
+  "devDependencies": {
+    "@codemirror/state": "6.7.1",
+    "@codemirror/view": "6.43.6",
+    "@types/node": "^22.15.21",
+    "@typescript-eslint/eslint-plugin": "^8.32.0",
+    "@typescript-eslint/parser": "^8.32.0",
+    "esbuild": "^0.25.4",
+    "eslint": "^9.26.0",
+    "@eslint/js": "^9.26.0",
+    "jsdom": "^26.1.0",
+    "obsidian": "1.8.7",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}
