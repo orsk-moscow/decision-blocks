@@ -1,0 +1,124 @@
+.decision-blocks-highlight {
+  background-color: color-mix(in srgb, var(--interactive-accent, #f2c94c) 22%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent, #f2c94c) 70%, #f2c94c);
+}
+
+.decision-blocks-sidebar {
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.decision-blocks-sidebar-header {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.decision-blocks-card {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.decision-blocks-card-decided {
+  opacity: 0.72;
+}
+
+.decision-blocks-card-orphan {
+  border-style: dashed;
+}
+
+.decision-blocks-quote {
+  font-style: italic;
+  color: var(--text-muted);
+  border-left: 3px solid color-mix(in srgb, var(--interactive-accent, #f2c94c) 80%, #f2c94c);
+  padding-left: 8px;
+  margin-bottom: 8px;
+}
+
+.decision-blocks-question {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.decision-blocks-meta,
+.decision-blocks-thread-meta,
+.decision-blocks-choice-detail {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.decision-blocks-choices,
+.decision-blocks-actions,
+.decision-blocks-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.decision-blocks-choice {
+  border-radius: 999px;
+  padding: 10px 14px;
+  min-height: 44px;
+}
+
+.decision-blocks-choice.is-selected {
+  background: color-mix(in srgb, var(--interactive-accent, #f2c94c) 18%, var(--background-secondary));
+}
+
+.decision-blocks-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  min-height: 44px;
+}
+
+.decision-blocks-live-preview-widget {
+  display: none;
+}
+
+.decision-blocks-empty,
+.decision-blocks-error {
+  color: var(--text-muted);
+  padding: 12px 4px;
+}
+
+.decision-blocks-error {
+  color: var(--text-error);
+}
+
+.decision-blocks-modal .setting-item {
+  display: block;
+}
+
+.decision-blocks-modal input,
+.decision-blocks-modal textarea,
+.decision-blocks-sidebar button,
+.decision-blocks-sidebar select {
+  touch-action: manipulation;
+}
+
+.decision-blocks-sidebar button,
+.decision-blocks-sidebar select {
+  min-height: 44px;
+}
+
+@media (max-width: 720px) {
+  .decision-blocks-sidebar {
+    padding: 10px;
+  }
+
+  .decision-blocks-card {
+    border-radius: 12px;
+  }
+}
