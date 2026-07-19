@@ -1,19 +1,72 @@
 .decision-blocks-highlight {
-  background-color: color-mix(in srgb, var(--interactive-accent, #f2c94c) 22%, transparent);
-  border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent, #f2c94c) 70%, #f2c94c);
+  background-color: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--interactive-accent) 70%, transparent);
 }
 
-.decision-blocks-sidebar {
+.decision-blocks-manager {
   padding: 12px;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
 }
 
-.decision-blocks-sidebar-header {
-  display: flex;
+.decision-blocks-manager-mobile {
+  min-height: 100vh;
+  padding-top: calc(12px + env(safe-area-inset-top));
+  padding-right: calc(12px + env(safe-area-inset-right));
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  padding-left: calc(12px + env(safe-area-inset-left));
+}
+
+.decision-blocks-manager-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
-  justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
+  padding-bottom: 8px;
+  background: var(--background-primary);
+}
+
+.decision-blocks-mobile-header-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.decision-blocks-manager-heading,
+.decision-blocks-card,
+.decision-blocks-choice-row,
+.decision-blocks-batch-target-row,
+.decision-blocks-target-preview {
+  min-width: 0;
+}
+
+.decision-blocks-file-context,
+.decision-blocks-question,
+.decision-blocks-meta,
+.decision-blocks-thread-meta,
+.decision-blocks-choice-detail,
+.decision-blocks-batch-target-label,
+.decision-blocks-target-preview-value {
+  overflow-wrap: anywhere;
+}
+
+.decision-blocks-file-context,
+.decision-blocks-meta,
+.decision-blocks-thread-meta,
+.decision-blocks-choice-detail,
+.decision-blocks-batch-target-kind,
+.decision-blocks-target-preview-label,
+.decision-blocks-manager-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
 }
 
 .decision-blocks-card {
@@ -32,12 +85,15 @@
   border-style: dashed;
 }
 
-.decision-blocks-quote {
+.decision-blocks-quote-button {
+  width: 100%;
+  text-align: left;
   font-style: italic;
   color: var(--text-muted);
-  border-left: 3px solid color-mix(in srgb, var(--interactive-accent, #f2c94c) 80%, #f2c94c);
-  padding-left: 8px;
+  border-left: 3px solid color-mix(in srgb, var(--interactive-accent) 80%, transparent);
+  padding: 8px 10px;
   margin-bottom: 8px;
+  background: var(--background-secondary);
 }
 
 .decision-blocks-question {
@@ -45,30 +101,25 @@
   margin-bottom: 6px;
 }
 
-.decision-blocks-meta,
-.decision-blocks-thread-meta,
-.decision-blocks-choice-detail {
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-}
-
 .decision-blocks-choices,
 .decision-blocks-actions,
-.decision-blocks-choice-row {
-  display: flex;
-  flex-wrap: wrap;
+.decision-blocks-choice-row,
+.decision-blocks-batch-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
   margin-top: 8px;
 }
 
-.decision-blocks-choice {
+.decision-blocks-choice,
+.decision-blocks-load-more,
+.decision-blocks-batch-load-more {
   border-radius: 999px;
   padding: 10px 14px;
-  min-height: 44px;
 }
 
 .decision-blocks-choice.is-selected {
-  background: color-mix(in srgb, var(--interactive-accent, #f2c94c) 18%, var(--background-secondary));
+  background: color-mix(in srgb, var(--interactive-accent) 18%, var(--background-secondary));
 }
 
 .decision-blocks-pill {
@@ -97,28 +148,99 @@
   color: var(--text-error);
 }
 
+.decision-blocks-modal {
+  width: min(92vw, 720px);
+  max-width: 720px;
+  max-height: min(88vh, 820px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
 .decision-blocks-modal .setting-item {
   display: block;
 }
 
 .decision-blocks-modal input,
 .decision-blocks-modal textarea,
-.decision-blocks-sidebar button,
-.decision-blocks-sidebar select {
+.decision-blocks-modal button,
+.decision-blocks-manager button,
+.decision-blocks-manager select {
   touch-action: manipulation;
+  min-width: 0;
 }
 
-.decision-blocks-sidebar button,
-.decision-blocks-sidebar select {
+.decision-blocks-manager button,
+.decision-blocks-manager select,
+.decision-blocks-modal button,
+.decision-blocks-modal input,
+.decision-blocks-modal textarea {
   min-height: 44px;
 }
 
+.decision-blocks-batch-targets {
+  display: grid;
+  gap: 8px;
+  max-height: min(40vh, 420px);
+  overflow-y: auto;
+  margin: 12px 0;
+  padding-right: 2px;
+}
+
+.decision-blocks-batch-target-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+}
+
+.decision-blocks-batch-target-text {
+  min-width: 0;
+}
+
+.decision-blocks-target-preview {
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  background: var(--background-secondary);
+}
+
 @media (max-width: 720px) {
-  .decision-blocks-sidebar {
+  .decision-blocks-manager {
     padding: 10px;
   }
 
   .decision-blocks-card {
     border-radius: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .decision-blocks-manager-mobile {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .decision-blocks-manager-header {
+    grid-template-columns: 1fr;
+  }
+
+  .decision-blocks-mobile-header-actions,
+  .decision-blocks-choices,
+  .decision-blocks-actions,
+  .decision-blocks-choice-row,
+  .decision-blocks-batch-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .decision-blocks-manager button,
+  .decision-blocks-manager select,
+  .decision-blocks-modal button,
+  .decision-blocks-modal input,
+  .decision-blocks-modal textarea {
+    min-height: 48px;
   }
 }

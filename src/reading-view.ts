@@ -21,7 +21,7 @@ export const registerReadingView = (plugin: DecisionBlocksPlugin): void => {
     const summary = buildDecisionSummary(parsed.block.items);
     const pill = createSummaryPill(summary);
     pill.addEventListener("click", () => {
-      void plugin.openSidebarForFile(file);
+      void plugin.openDecisionsForFile(file);
     });
 
     element.innerHTML = "";
