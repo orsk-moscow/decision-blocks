@@ -93,9 +93,32 @@ const raw = `Intro paragraph.\n\n${tandem}`;
     expect(result.error).toMatch(/Multiple decision-blocks fences/);
   });
 
-  it("refuses parsing more than 100 decisions", () => {
+  it("accepts more than 100 decisions but refuses parsing more than 2000", () => {
     const now = "2026-07-18T12:00:00.000Z";
-    const items = Array.from({ length: 101 }, (_, index) => ({
+    const acceptedItems = Array.from({ length: 101 }, (_, index) => ({
+      id: `ok_${index}`,
+      anchor: { exact: `Choice ${index}`, pos: index },
+      createdAt: now,
+      createdBy: "human",
+      question: `Question ${index}`,
+      mode: "single" as const,
+      choices: [{ id: `ch_ok_${index}`, label: "Only", detail: null }],
+      state: {
+        status: "open" as const,
+        selectedChoiceIds: [],
+        deferUntil: null,
+        decidedAt: null,
+        decidedBy: null,
+        updatedAt: now,
+        updatedBy: "human",
+        choiceSnapshots: [],
+      },
+      thread: [],
+    }));
+    const acceptedRaw = `Text\n\`\`\`decision-blocks\n${JSON.stringify({ schemaVersion: 1, items: acceptedItems }, null, 2)}\n\`\`\``;
+    expect(parseDecisionDocument(acceptedRaw).error).toBeNull();
+
+    const tooManyItems = Array.from({ length: 2001 }, (_, index) => ({
       id: `dec_${index}`,
       anchor: { exact: `Choice ${index}`, pos: index },
       createdAt: now,
@@ -115,9 +138,9 @@ const raw = `Intro paragraph.\n\n${tandem}`;
       },
       thread: [],
     }));
-    const raw = `Text\n\`\`\`decision-blocks\n${JSON.stringify({ schemaVersion: 1, items }, null, 2)}\n\`\`\``;
+    const raw = `Text\n\`\`\`decision-blocks\n${JSON.stringify({ schemaVersion: 1, items: tooManyItems }, null, 2)}\n\`\`\``;
     const parsed = parseDecisionDocument(raw);
-    expect(parsed.error).toMatch(/at most 100 decisions/);
+    expect(parsed.error).toMatch(/at most 2000 decisions/);
   });
 
   it("limits anchor searches to prose before managed trailing fences", () => {

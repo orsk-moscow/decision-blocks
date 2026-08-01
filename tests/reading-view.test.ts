@@ -8,14 +8,14 @@ describe("registerReadingView", () => {
     file.path = "note.md";
     let language = "";
     let handler: ((source: string, el: HTMLElement, ctx: { sourcePath: string }) => Promise<void>) | undefined;
-    const openSidebarForFile = vi.fn();
+    const openDecisionsForFile = vi.fn();
     const plugin = {
       app: {
         vault: {
           getAbstractFileByPath: vi.fn().mockReturnValue(file),
         },
       },
-      openSidebarForFile,
+      openDecisionsForFile,
       registerMarkdownCodeBlockProcessor: vi.fn((registeredLanguage, registeredHandler) => {
         language = registeredLanguage;
         handler = registeredHandler;
@@ -31,6 +31,6 @@ describe("registerReadingView", () => {
     expect(host.querySelectorAll("button.decision-blocks-pill")).toHaveLength(1);
 
     host.querySelector("button")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(openSidebarForFile).toHaveBeenCalledWith(file);
+    expect(openDecisionsForFile).toHaveBeenCalledWith(file);
   });
 });

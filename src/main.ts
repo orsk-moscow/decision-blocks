@@ -3,24 +3,48 @@ import {
   Editor,
   MarkdownView,
   Notice,
+  Platform,
   Plugin,
   TFile,
   WorkspaceLeaf,
 } from "obsidian";
-import { makeAnchorFromSelection, resolveAnchorRange, summarizeOrphaned } from "./anchors";
+import { resolveAnchorRange, summarizeOrphaned } from "./anchors";
+import {
+  appendPendingDecisions,
+  buildPendingDecisionFromRange,
+  buildPendingDecisionFromTarget,
+  expandDecisionQuestionTemplate,
+  prepareBatchTargetsForCreation,
+  type DecisionDraftInput,
+} from "./decision-creation";
 import { getAnchorSearchText } from "./document";
 import { buildDecisionSummary, getNextActionableDecision } from "./decision-utils";
 import { decisionBlocksEditorExtension } from "./editor-extension";
-import { createStableId } from "./ids";
+import { BatchDecisionModal, CreateDecisionModal } from "./modal";
+import { registerReadingView } from "./reading-view";
 import { isSelectionEligibleForDecision } from "./selection";
-import { DecisionBlocksSidebarView, DECISION_BLOCKS_VIEW } from "./sidebar";
-import { createEmptyDecisionBlock } from "./schema";
+import {
+  DecisionBlocksMobileView,
+  DecisionBlocksSidebarView,
+  DECISION_BLOCKS_MOBILE_VIEW,
+  DECISION_BLOCKS_VIEW,
+} from "./sidebar";
 import { DecisionBlocksSettingTab, DEFAULT_SETTINGS, type DecisionBlocksSettings } from "./settings";
 import { mutateDecisionFile, readDecisionBlockForFile } from "./store";
-import { addThreadEntry, confirmDecision as confirmTransition, deferDecision as deferTransition, reopenDecision as reopenTransition, toggleChoiceSelection } from "./transitions";
-import { DEFAULT_ACTOR, type DecisionItem, type DecisionSummary } from "./types";
-import { CreateDecisionModal } from "./modal";
-import { registerReadingView } from "./reading-view";
+import {
+  addThreadEntry,
+  confirmDecision as confirmTransition,
+  deferDecision as deferTransition,
+  reopenDecision as reopenTransition,
+  toggleChoiceSelection,
+} from "./transitions";
+import { findBatchDecisionTargets, resolveCurrentDecisionTarget } from "./targeting";
+import { DEFAULT_ACTOR, MAX_DECISIONS_PER_FILE, type DecisionItem, type DecisionSummary } from "./types";
+
+type DecisionView = DecisionBlocksSidebarView | DecisionBlocksMobileView;
+type AppendCounts = { createdCount: number; duplicateCount: number; staleCount: number; cappedCount: number };
+
+const isPhoneLayout = (): boolean => Platform.isPhone ?? Platform.isMobile;
 
 export default class DecisionBlocksPlugin extends Plugin {
   settings: DecisionBlocksSettings = DEFAULT_SETTINGS;
@@ -29,14 +53,19 @@ export default class DecisionBlocksPlugin extends Plugin {
     await this.loadSettings();
     this.addSettingTab(new DecisionBlocksSettingTab(this));
     this.registerView(DECISION_BLOCKS_VIEW, (leaf) => new DecisionBlocksSidebarView(leaf, this));
+    this.registerView(DECISION_BLOCKS_MOBILE_VIEW, (leaf) => new DecisionBlocksMobileView(leaf, this));
     this.registerEditorExtension(decisionBlocksEditorExtension);
     registerReadingView(this);
+
+    this.addRibbonIcon("list-checks", "Open decision manager", () => {
+      void this.openDecisionsForFile(this.getActiveFile());
+    });
 
     this.addCommand({
       id: "open-decision-blocks-sidebar",
       name: "Open decision sidebar",
       callback: () => {
-        void this.openSidebarForFile(this.getActiveFile());
+        void this.openDecisionsForFile(this.getActiveFile());
       },
     });
 
@@ -44,7 +73,49 @@ export default class DecisionBlocksPlugin extends Plugin {
       id: "add-decision-from-selection",
       name: "Add decision from selection",
       editorCallback: (editor, view) => {
-        void this.createDecisionFromSelection(editor, view.file);
+        void this.createDecisionFromSelection(editor, view.file instanceof TFile ? view.file : null);
+      },
+    });
+
+    this.addCommand({
+      id: "add-decision-from-current-target",
+      name: "Add decision from current target",
+      editorCheckCallback: (checking, editor, view) => {
+        const file = view instanceof MarkdownView ? view.file : null;
+        if (!(file instanceof TFile)) {
+          return false;
+        }
+
+        if (!resolveCurrentDecisionTarget(editor.getValue(), editor.posToOffset(editor.getCursor()))) {
+          return false;
+        }
+
+        if (!checking) {
+          void this.createDecisionFromCurrentTarget(editor, file);
+        }
+
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: "add-decisions-from-list-or-table",
+      name: "Add decisions from list or table",
+      editorCheckCallback: (checking, editor, view) => {
+        const file = view instanceof MarkdownView ? view.file : null;
+        if (!(file instanceof TFile)) {
+          return false;
+        }
+
+        if (findBatchDecisionTargets(editor.getValue()).length === 0) {
+          return false;
+        }
+
+        if (!checking) {
+          void this.createDecisionsFromListOrTable(editor, file);
+        }
+
+        return true;
       },
     });
 
@@ -58,29 +129,18 @@ export default class DecisionBlocksPlugin extends Plugin {
 
     this.registerEvent(
       this.app.workspace.on("file-open", async (file) => {
-        const view = this.getSidebarView();
-        if (view) {
-          view.setFile(file instanceof TFile ? file : null);
-        }
+        this.syncDecisionViewsFile(file instanceof TFile ? file : null);
       }),
     );
 
-    const refreshActiveSidebar = debounce(async (file: TFile) => {
-      const sidebar = this.getSidebarView();
-      if (!sidebar) {
-        return;
-      }
-
-      const trackedPath = sidebar.getFilePath();
-      if (trackedPath && trackedPath === file.path) {
-        await sidebar.refresh();
-      }
+    const refreshMatchingViews = debounce(async (file: TFile) => {
+      await this.refreshDecisionViewsForFile(file);
     }, 100, true);
 
     this.registerEvent(
       this.app.vault.on("modify", (file) => {
         if (file instanceof TFile) {
-          void refreshActiveSidebar(file);
+          void refreshMatchingViews(file);
         }
       }),
     );
@@ -102,12 +162,39 @@ export default class DecisionBlocksPlugin extends Plugin {
   }
 
   private getActiveMarkdownView(): MarkdownView | null {
-    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-    return view ?? null;
+    return this.app.workspace.getActiveViewOfType(MarkdownView) ?? null;
   }
 
   private getActiveFile(): TFile | null {
     return this.getActiveMarkdownView()?.file ?? null;
+  }
+
+  private getMarkdownViewForFile(file: TFile): MarkdownView | null {
+    let matchedView: MarkdownView | null = null;
+
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (matchedView || !(leaf.view instanceof MarkdownView) || leaf.view.file?.path !== file.path) {
+        return;
+      }
+
+      matchedView = leaf.view;
+    });
+
+    return matchedView;
+  }
+
+  private getDecisionViews(): DecisionView[] {
+    return [...this.app.workspace.getLeavesOfType(DECISION_BLOCKS_VIEW), ...this.app.workspace.getLeavesOfType(DECISION_BLOCKS_MOBILE_VIEW)]
+      .map((leaf) => leaf.view)
+      .filter((view): view is DecisionView =>
+        view instanceof DecisionBlocksSidebarView || view instanceof DecisionBlocksMobileView,
+      );
+  }
+
+  private syncDecisionViewsFile(file: TFile | null): void {
+    for (const view of this.getDecisionViews()) {
+      view.setFile(file);
+    }
   }
 
   private async getSidebarLeaf(): Promise<WorkspaceLeaf> {
@@ -117,16 +204,19 @@ export default class DecisionBlocksPlugin extends Plugin {
     }
 
     const leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf(true);
-    await leaf.setViewState({
-      active: true,
-      type: DECISION_BLOCKS_VIEW,
-    });
+    await leaf.setViewState({ active: true, type: DECISION_BLOCKS_VIEW });
     return leaf;
   }
 
-  private getSidebarView(): DecisionBlocksSidebarView | null {
-    const leaf = this.app.workspace.getLeavesOfType(DECISION_BLOCKS_VIEW)[0];
-    return leaf?.view instanceof DecisionBlocksSidebarView ? leaf.view : null;
+  private async getMobileLeaf(): Promise<WorkspaceLeaf> {
+    const existing = this.app.workspace.getLeavesOfType(DECISION_BLOCKS_MOBILE_VIEW)[0];
+    if (existing) {
+      return existing;
+    }
+
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ active: true, type: DECISION_BLOCKS_MOBILE_VIEW });
+    return leaf;
   }
 
   async openSidebarForFile(file: TFile | null): Promise<void> {
@@ -137,11 +227,58 @@ export default class DecisionBlocksPlugin extends Plugin {
     }
 
     view.setFile(file);
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  async openDecisionsForFile(file: TFile | null): Promise<void> {
+    if (isPhoneLayout()) {
+      const leaf = await this.getMobileLeaf();
+      const view = leaf.view instanceof DecisionBlocksMobileView ? leaf.view : null;
+      if (!view) {
+        return;
+      }
+
+      view.setFile(file);
+      await this.app.workspace.revealLeaf(leaf);
+      return;
+    }
+
+    await this.openSidebarForFile(file);
   }
 
   buildSummary(raw: string, items: DecisionItem[]): DecisionSummary {
     return buildDecisionSummary(items, undefined, summarizeOrphaned(getAnchorSearchText(raw), items));
+  }
+
+  private createDecisionDraft(question: string, mode: DecisionDraftInput["mode"], choices: DecisionDraftInput["choices"]): DecisionDraftInput {
+    return {
+      question,
+      mode,
+      choices: choices.map((choice) => ({
+        label: choice.label,
+        detail: choice.detail ?? null,
+      })),
+    };
+  }
+
+  private showSingleCreateNotice(result: AppendCounts, staleMessage: string): void {
+    if (result.createdCount > 0) {
+      return;
+    }
+
+    if (result.staleCount > 0) {
+      new Notice(staleMessage);
+      return;
+    }
+
+    if (result.duplicateCount > 0) {
+      new Notice("Skipped creation because that target already has a decision.");
+      return;
+    }
+
+    if (result.cappedCount > 0) {
+      new Notice(`Skipped creation because a note may contain at most ${MAX_DECISIONS_PER_FILE} decisions.`);
+    }
   }
 
   async createDecisionFromSelection(editor: Editor, file: TFile | null): Promise<void> {
@@ -163,41 +300,188 @@ export default class DecisionBlocksPlugin extends Plugin {
       new Notice("Selections inside managed fences or outside prose cannot become decision anchors.");
       return;
     }
-    const actor = this.getCurrentActor();
-    const createdAt = new Date().toISOString();
 
     new CreateDecisionModal(this.app, async (result) => {
-      await mutateDecisionFile(this.app.vault, file, (block) => {
-        const nextBlock = block ?? createEmptyDecisionBlock();
-        nextBlock.items.push({
-          id: createStableId("dec"),
-          anchor: makeAnchorFromSelection(raw, selectionStart, selectionEnd),
-          createdAt,
-          createdBy: actor,
-          question: result.question,
-          mode: result.mode,
-          choices: result.choices.map((choice) => ({
-            id: createStableId("ch"),
-            label: choice.label,
-            detail: choice.detail ?? null,
-          })),
-          state: {
-            status: "open",
-            selectedChoiceIds: [],
-            deferUntil: null,
-            decidedAt: null,
-            decidedBy: null,
-            updatedAt: createdAt,
-            updatedBy: actor,
-            choiceSnapshots: [],
-          },
-          thread: [],
-        });
-        return nextBlock;
+      const actor = this.getCurrentActor();
+      const createdAt = new Date().toISOString();
+      const pendingDecision = buildPendingDecisionFromRange(
+        raw,
+        selectionStart,
+        selectionEnd,
+        this.createDecisionDraft(result.question, result.mode, result.choices),
+      );
+      let writeResult: AppendCounts = { createdCount: 0, duplicateCount: 0, staleCount: 0, cappedCount: 0 };
+      const didMutate = await mutateDecisionFile(this.app.vault, file, (block, currentRaw) => {
+        const appended = appendPendingDecisions(currentRaw, block.items, [pendingDecision], createdAt, actor);
+        writeResult = appended;
+        return {
+          ...block,
+          items: appended.items,
+        };
       });
 
-      await this.refreshSidebar();
+      if (!didMutate) {
+        return;
+      }
+
+      await this.refreshAllDecisionViews();
+      this.showSingleCreateNotice(writeResult, "Skipped creation because the selected text moved or no longer resolves.");
     }).open();
+  }
+
+  async createDecisionFromCurrentTarget(editor: Editor, file: TFile): Promise<void> {
+    const raw = editor.getValue();
+    const cursorOffset = editor.posToOffset(editor.getCursor());
+    const target = resolveCurrentDecisionTarget(raw, cursorOffset);
+    if (!target) {
+      new Notice("Move the cursor to a nonblank prose line, list item, or table data row first.");
+      return;
+    }
+
+    new CreateDecisionModal(
+      this.app,
+      async (result) => {
+        const actor = this.getCurrentActor();
+        const createdAt = new Date().toISOString();
+        const pendingDecision = buildPendingDecisionFromTarget(
+          raw,
+          target,
+          this.createDecisionDraft(result.question, result.mode, result.choices),
+        );
+        let writeResult: AppendCounts = { createdCount: 0, duplicateCount: 0, staleCount: 0, cappedCount: 0 };
+        const didMutate = await mutateDecisionFile(this.app.vault, file, (block, currentRaw) => {
+          const appended = appendPendingDecisions(currentRaw, block.items, [pendingDecision], createdAt, actor);
+          writeResult = appended;
+          return {
+            ...block,
+            items: appended.items,
+          };
+        });
+
+        if (!didMutate) {
+          return;
+        }
+
+        await this.refreshAllDecisionViews();
+        if (isPhoneLayout()) {
+          await this.openDecisionsForFile(file);
+        }
+        this.showSingleCreateNotice(writeResult, "Skipped creation because that target moved or no longer resolves.");
+      },
+      {
+        initialQuestion: expandDecisionQuestionTemplate("Approve: {item}?", target),
+        targetPreview: raw.slice(target.start, target.end).trim(),
+      },
+    ).open();
+  }
+
+  async createDecisionFromCurrentTargetForFile(file: TFile): Promise<void> {
+    const view = this.getMarkdownViewForFile(file);
+    if (!view?.editor) {
+      new Notice("Keep this note open in an editor tab to add a decision from the current target.");
+      return;
+    }
+
+    await this.createDecisionFromCurrentTarget(view.editor, file);
+  }
+
+  async createDecisionsFromListOrTable(editor: Editor, file: TFile): Promise<void> {
+    await this.openBatchDecisionModal(file, editor.getValue());
+  }
+
+  async createDecisionsFromListOrTableForFile(file: TFile): Promise<void> {
+    const view = this.getMarkdownViewForFile(file);
+    const raw = view?.editor.getValue() ?? (await this.app.vault.cachedRead(file));
+    await this.openBatchDecisionModal(file, raw);
+  }
+
+  private async openBatchDecisionModal(file: TFile, raw: string): Promise<void> {
+    const block = await readDecisionBlockForFile(this.app.vault, file);
+    const items = block?.items ?? [];
+    const prepared = prepareBatchTargetsForCreation(raw, items, findBatchDecisionTargets(raw), MAX_DECISIONS_PER_FILE);
+    const availableTargets = prepared.eligibleTargets;
+
+    if (availableTargets.length === 0) {
+      if (prepared.duplicateCount > 0) {
+        new Notice("All detected list and table targets already have decisions at the same ranges.");
+        return;
+      }
+
+      new Notice("No list items or table rows were found in this note.");
+      return;
+    }
+
+    if (prepared.remainingCapacity === 0) {
+      new Notice(`This note already has the maximum of ${MAX_DECISIONS_PER_FILE} decisions.`);
+      return;
+    }
+
+    new BatchDecisionModal(
+      this.app,
+      availableTargets,
+      async (result) => {
+        const actor = this.getCurrentActor();
+        const createdAt = new Date().toISOString();
+        const pendingDecisions = result.selectedTargets.map((target) =>
+          buildPendingDecisionFromTarget(
+            raw,
+            target,
+            this.createDecisionDraft(
+              expandDecisionQuestionTemplate(result.questionTemplate, target).trim(),
+              result.mode,
+              result.choices,
+            ),
+          ),
+        );
+
+        let writeResult: AppendCounts = { createdCount: 0, duplicateCount: 0, staleCount: 0, cappedCount: 0 };
+        const didMutate = await mutateDecisionFile(this.app.vault, file, (currentBlock, currentRaw) => {
+          const appended = appendPendingDecisions(currentRaw, currentBlock.items, pendingDecisions, createdAt, actor);
+          writeResult = appended;
+          return {
+            ...currentBlock,
+            items: appended.items,
+          };
+        });
+
+        if (!didMutate) {
+          return;
+        }
+
+        if (writeResult.createdCount === 0) {
+          const emptyReasons: string[] = [];
+          if (writeResult.duplicateCount > 0) {
+            emptyReasons.push(`${writeResult.duplicateCount} duplicate`);
+          }
+          if (writeResult.staleCount > 0) {
+            emptyReasons.push(`${writeResult.staleCount} stale`);
+          }
+          if (writeResult.cappedCount > 0) {
+            emptyReasons.push(`${writeResult.cappedCount} over cap`);
+          }
+          new Notice(`No new decisions were added (${emptyReasons.join(", ")}).`);
+          return;
+        }
+
+        const noticeParts = [`Created ${writeResult.createdCount} decisions.`];
+        if (writeResult.duplicateCount > 0) {
+          noticeParts.push(`Skipped ${writeResult.duplicateCount} duplicates.`);
+        }
+        if (writeResult.staleCount > 0) {
+          noticeParts.push(`Skipped ${writeResult.staleCount} stale targets.`);
+        }
+        if (writeResult.cappedCount > 0) {
+          noticeParts.push(`Skipped ${writeResult.cappedCount} over the ${MAX_DECISIONS_PER_FILE}-decision cap.`);
+        }
+        new Notice(noticeParts.join(" "));
+
+        await this.refreshAllDecisionViews();
+        if (isPhoneLayout()) {
+          await this.openDecisionsForFile(file);
+        }
+      },
+      { remainingCapacity: prepared.remainingCapacity },
+    ).open();
   }
 
   private async updateDecisionItem(file: TFile, itemId: string, updater: (item: DecisionItem) => DecisionItem): Promise<void> {
@@ -207,7 +491,7 @@ export default class DecisionBlocksPlugin extends Plugin {
     }));
 
     if (didMutate) {
-      await this.refreshSidebar();
+      await this.refreshAllDecisionViews();
     }
   }
 
@@ -242,7 +526,7 @@ export default class DecisionBlocksPlugin extends Plugin {
     }));
 
     if (didMutate) {
-      await this.refreshSidebar();
+      await this.refreshAllDecisionViews();
     }
   }
 
@@ -291,13 +575,15 @@ export default class DecisionBlocksPlugin extends Plugin {
     }
 
     await this.revealDecision(file, next.id);
-    void this.openSidebarForFile(file);
+    await this.openDecisionsForFile(file);
   }
 
-  async refreshSidebar(): Promise<void> {
-    const view = this.getSidebarView();
-    if (view) {
-      await view.refresh();
-    }
+  private async refreshDecisionViewsForFile(file: TFile): Promise<void> {
+    const matches = this.getDecisionViews().filter((view) => view.getFilePath() === file.path);
+    await Promise.all(matches.map((view) => view.refresh()));
+  }
+
+  async refreshAllDecisionViews(): Promise<void> {
+    await Promise.all(this.getDecisionViews().map((view) => view.refresh()));
   }
 }

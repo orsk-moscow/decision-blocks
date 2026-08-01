@@ -1,5 +1,6 @@
 import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import { resolveAnchorRange } from "./anchors";
+import { DEFAULT_FILTER_MODE, filterDecisionItems, getNextVisibleCount, getVisibleDecisionItems, type FilterMode } from "./decision-manager";
 import { getDecisionInteractionState } from "./decision-ui";
 import { buildDecisionSummary } from "./decision-utils";
 import { getTodayDateString } from "./date-utils";
@@ -9,32 +10,67 @@ import { DEFAULT_ACTOR, type DecisionItem } from "./types";
 import type DecisionBlocksPlugin from "./main";
 
 export const DECISION_BLOCKS_VIEW = "decision-blocks-sidebar";
+export const DECISION_BLOCKS_MOBILE_VIEW = "decision-blocks-mobile";
 
-type FilterMode = "all" | "actionable" | "open" | "due" | "future" | "decided" | "orphan";
+type DecisionViewState = {
+  filePath?: string;
+  filter?: FilterMode;
+  visibleCount?: number;
+};
 
-export class DecisionBlocksSidebarView extends ItemView {
+const FILTER_OPTIONS = (
+  summary: ReturnType<typeof buildDecisionSummary>,
+): Array<{ value: FilterMode; label: string }> => [
+  { value: "all", label: `All (${summary.total})` },
+  { value: "actionable", label: `Actionable (${summary.actionable})` },
+  { value: "open", label: `Open (${summary.open})` },
+  { value: "due", label: `Due deferred (${summary.dueDeferred})` },
+  { value: "future", label: `Future deferred (${summary.futureDeferred})` },
+  { value: "decided", label: `Decided (${summary.decided})` },
+  { value: "orphan", label: `Orphan (${summary.orphaned})` },
+];
+
+abstract class DecisionBlocksBaseView extends ItemView {
   private file: TFile | null = null;
-  private filter: FilterMode = "actionable";
+  private filter: FilterMode = DEFAULT_FILTER_MODE;
+  private visibleCount: number;
 
-  constructor(leaf: WorkspaceLeaf, private readonly plugin: DecisionBlocksPlugin) {
+  constructor(
+    leaf: WorkspaceLeaf,
+    protected readonly plugin: DecisionBlocksPlugin,
+    private readonly pageSize: number,
+  ) {
     super(leaf);
-  }
-
-  getViewType(): string {
-    return DECISION_BLOCKS_VIEW;
-  }
-
-  getDisplayText(): string {
-    return "Decision Blocks";
-  }
-
-  setFile(file: TFile | null): void {
-    this.file = file;
-    void this.render();
+    this.visibleCount = pageSize;
   }
 
   getFilePath(): string | null {
     return this.file?.path ?? null;
+  }
+
+  setFile(file: TFile | null): void {
+    const didChange = file?.path !== this.file?.path;
+    this.file = file;
+    if (didChange) {
+      this.visibleCount = this.pageSize;
+    }
+    void this.render();
+  }
+
+  async setState(state: DecisionViewState): Promise<void> {
+    const maybeFile = typeof state.filePath === "string" ? this.app.vault.getAbstractFileByPath(state.filePath) : null;
+    this.file = maybeFile instanceof TFile ? maybeFile : this.file;
+    this.filter = state.filter ?? this.filter;
+    this.visibleCount = Math.max(this.pageSize, state.visibleCount ?? this.visibleCount);
+    await this.render();
+  }
+
+  getState(): DecisionViewState {
+    return {
+      filePath: this.file?.path,
+      filter: this.filter,
+      visibleCount: this.visibleCount,
+    };
   }
 
   async onOpen(): Promise<void> {
@@ -45,8 +81,14 @@ export class DecisionBlocksSidebarView extends ItemView {
     await this.render();
   }
 
-  private async renderCard(contentEl: HTMLElement, item: DecisionItem, noteText: string): Promise<void> {
-    const resolution = resolveAnchorRange(noteText, item.anchor);
+  protected abstract getContainerClass(): string;
+  protected renderHeaderActions(header: HTMLElement, file: TFile): void {
+    void header;
+    void file;
+  }
+
+  private renderDecisionCard(contentEl: HTMLElement, item: DecisionItem, searchable: string): void {
+    const resolution = resolveAnchorRange(searchable, item.anchor);
     const interaction = getDecisionInteractionState(item);
     const card = contentEl.createDiv({
       cls: `decision-blocks-card ${
@@ -54,17 +96,21 @@ export class DecisionBlocksSidebarView extends ItemView {
       } ${item.state.status === "decided" ? "decision-blocks-card-decided" : ""}`,
     });
 
-    const quote = card.createDiv({ cls: "decision-blocks-quote" });
-    quote.setText(item.anchor.exact);
+    const quote = card.createEl("button", {
+      cls: "decision-blocks-quote-button",
+      text: item.anchor.exact,
+      attr: { "aria-label": `Reveal anchor quote for ${item.question}` },
+    });
+    quote.type = "button";
     quote.addEventListener("click", () => {
       void this.plugin.revealDecision(this.file, item.id);
     });
 
-    const heading = card.createDiv({ cls: "decision-blocks-question" });
-    heading.setText(item.question);
-
-    const meta = card.createDiv({ cls: "decision-blocks-meta" });
-    meta.setText(`${item.state.status}${item.state.deferUntil ? ` until ${item.state.deferUntil}` : ""}`);
+    card.createDiv({ cls: "decision-blocks-question", text: item.question });
+    card.createDiv({
+      cls: "decision-blocks-meta",
+      text: `${item.state.status}${item.state.deferUntil ? ` until ${item.state.deferUntil}` : ""}`,
+    });
 
     const choicesWrap = card.createDiv({ cls: "decision-blocks-choices" });
     for (const choice of item.choices) {
@@ -79,6 +125,7 @@ export class DecisionBlocksSidebarView extends ItemView {
         if (!this.file) {
           return;
         }
+
         await this.plugin.toggleChoice(this.file, item.id, choice.id);
       });
 
@@ -125,7 +172,7 @@ export class DecisionBlocksSidebarView extends ItemView {
 
     const noteButton = actions.createEl("button", { text: "Add reply/note" });
     noteButton.type = "button";
-    noteButton.addEventListener("click", async () => {
+    noteButton.addEventListener("click", () => {
       if (!this.file) {
         return;
       }
@@ -137,10 +184,11 @@ export class DecisionBlocksSidebarView extends ItemView {
 
     const deleteButton = actions.createEl("button", { text: "Delete" });
     deleteButton.type = "button";
-    deleteButton.addEventListener("click", async () => {
+    deleteButton.addEventListener("click", () => {
       if (!this.file) {
         return;
       }
+
       new ConfirmActionModal(this.app, "Delete decision", "Delete this decision and its thread?", () => {
         void this.plugin.deleteDecision(this.file!, item.id);
       }).open();
@@ -162,16 +210,22 @@ export class DecisionBlocksSidebarView extends ItemView {
   async render(): Promise<void> {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.addClass("decision-blocks-sidebar");
+    contentEl.addClass("decision-blocks-manager");
+    contentEl.addClass(this.getContainerClass());
 
-    const header = contentEl.createDiv({ cls: "decision-blocks-sidebar-header" });
-    header.createEl("h3", { text: "Decision Blocks" });
-    const filterSelect = header.createEl("select");
-
+    const header = contentEl.createDiv({ cls: "decision-blocks-manager-header" });
+    const headingWrap = header.createDiv({ cls: "decision-blocks-manager-heading" });
+    headingWrap.createEl("h3", { text: "Decision Blocks" });
     if (!this.file) {
       contentEl.createDiv({ cls: "decision-blocks-empty", text: "Open a note to inspect decision blocks." });
       return;
     }
+
+    headingWrap.createDiv({ cls: "decision-blocks-file-context", text: this.file.path });
+    this.renderHeaderActions(header, this.file);
+    const filterSelect = header.createEl("select", {
+      attr: { "aria-label": "Filter decisions" },
+    });
 
     const raw = await this.app.vault.cachedRead(this.file);
     const parsed = parseDecisionDocument(raw);
@@ -182,6 +236,7 @@ export class DecisionBlocksSidebarView extends ItemView {
       });
       return;
     }
+
     const searchable = getAnchorSearchText(raw);
     const today = getTodayDateString();
     const summary = buildDecisionSummary(
@@ -189,51 +244,98 @@ export class DecisionBlocksSidebarView extends ItemView {
       today,
       parsed.block.items.filter((item) => resolveAnchorRange(searchable, item.anchor).kind === "orphan").length,
     );
-    const filterOptions: Array<{ value: FilterMode; label: string }> = [
-      { value: "all", label: `All (${summary.total})` },
-      { value: "actionable", label: `Actionable (${summary.actionable})` },
-      { value: "open", label: `Open (${summary.open})` },
-      { value: "due", label: `Due deferred (${summary.dueDeferred})` },
-      { value: "future", label: `Future deferred (${summary.futureDeferred})` },
-      { value: "decided", label: `Decided (${summary.decided})` },
-      { value: "orphan", label: `Orphan (${summary.orphaned})` },
-    ];
-    filterSelect.empty();
-    for (const option of filterOptions) {
+
+    for (const option of FILTER_OPTIONS(summary)) {
       filterSelect.createEl("option", { text: option.label, value: option.value });
     }
     filterSelect.value = this.filter;
     filterSelect.addEventListener("change", () => {
       this.filter = filterSelect.value as FilterMode;
+      this.visibleCount = this.pageSize;
       void this.render();
     });
 
-    const items = parsed.block.items.filter((item) => {
-      if (this.filter === "all") {
-        return true;
-      }
-      if (this.filter === "actionable") {
-        return item.state.status === "open" || (item.state.status === "deferred" && item.state.deferUntil !== null && item.state.deferUntil <= today);
-      }
-      if (this.filter === "due") {
-        return item.state.status === "deferred" && item.state.deferUntil !== null && item.state.deferUntil <= today;
-      }
-      if (this.filter === "future") {
-        return item.state.status === "deferred" && item.state.deferUntil !== null && item.state.deferUntil > today;
-      }
-      if (this.filter === "orphan") {
-        return resolveAnchorRange(searchable, item.anchor).kind === "orphan";
-      }
-      return this.filter === "open" || this.filter === "decided" ? item.state.status === this.filter : false;
-    });
-
+    const items = filterDecisionItems(parsed.block.items, this.filter, today, searchable);
     if (items.length === 0) {
       contentEl.createDiv({ cls: "decision-blocks-empty", text: "No matching decisions in this note." });
       return;
     }
 
-    for (const item of items) {
-      await this.renderCard(contentEl, item, searchable);
+    const visibleItems = getVisibleDecisionItems(items, this.visibleCount);
+    contentEl.createDiv({
+      cls: "decision-blocks-manager-count",
+      text: `Showing ${visibleItems.length} of ${items.length} matching decisions`,
+    });
+
+    const list = contentEl.createDiv({ cls: "decision-blocks-list" });
+    for (const item of visibleItems) {
+      this.renderDecisionCard(list, item, searchable);
     }
+
+    if (visibleItems.length < items.length) {
+      const loadMore = contentEl.createEl("button", {
+        cls: "decision-blocks-load-more",
+        text: `Load ${Math.min(this.pageSize, items.length - visibleItems.length)} more`,
+      });
+      loadMore.type = "button";
+      loadMore.addEventListener("click", () => {
+        this.visibleCount = getNextVisibleCount(this.visibleCount, items.length, this.pageSize);
+        void this.render();
+      });
+    }
+  }
+}
+
+export class DecisionBlocksSidebarView extends DecisionBlocksBaseView {
+  constructor(leaf: WorkspaceLeaf, plugin: DecisionBlocksPlugin) {
+    super(leaf, plugin, 50);
+  }
+
+  getViewType(): string {
+    return DECISION_BLOCKS_VIEW;
+  }
+
+  getDisplayText(): string {
+    return "Decision Blocks";
+  }
+
+  protected getContainerClass(): string {
+    return "decision-blocks-manager-sidebar";
+  }
+}
+
+export class DecisionBlocksMobileView extends DecisionBlocksBaseView {
+  constructor(leaf: WorkspaceLeaf, plugin: DecisionBlocksPlugin) {
+    super(leaf, plugin, 25);
+  }
+
+  getViewType(): string {
+    return DECISION_BLOCKS_MOBILE_VIEW;
+  }
+
+  getDisplayText(): string {
+    return "Decision Blocks";
+  }
+
+  protected getContainerClass(): string {
+    return "decision-blocks-manager-mobile";
+  }
+
+  protected renderHeaderActions(header: HTMLElement, file: TFile): void {
+    const actions = header.createDiv({ cls: "decision-blocks-mobile-header-actions" });
+
+    const currentTargetButton = actions.createEl("button", { text: "Add current target" });
+    currentTargetButton.type = "button";
+    currentTargetButton.setAttribute("aria-label", "Add a decision from the current target");
+    currentTargetButton.addEventListener("click", () => {
+      void this.plugin.createDecisionFromCurrentTargetForFile(file);
+    });
+
+    const batchButton = actions.createEl("button", { text: "Batch add list/table" });
+    batchButton.type = "button";
+    batchButton.setAttribute("aria-label", "Batch add decisions from list items or table rows");
+    batchButton.addEventListener("click", () => {
+      void this.plugin.createDecisionsFromListOrTableForFile(file);
+    });
   }
 }

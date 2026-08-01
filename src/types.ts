@@ -1,7 +1,7 @@
 export const DECISION_SCHEMA_VERSION = 1;
 export const DECISION_FENCE = "decision-blocks";
 export const TANDEM_FENCE = "tandem-comments";
-export const MAX_DECISIONS_PER_FILE = 100;
+export const MAX_DECISIONS_PER_FILE = 2000;
 export const DEFAULT_ACTOR = "human";
 
 export type DecisionMode = "single" | "multiple";

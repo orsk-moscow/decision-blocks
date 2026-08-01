@@ -54,12 +54,21 @@ The plugin refuses destructive repairs. If the fence JSON or schema is invalid, 
 
 ## Workflow
 
-1. Select prose in a Markdown note.
-2. Run `Add decision from selection`.
-3. Enter the decision question and one or more choices.
-4. Review and update the decision from the sidebar or the Reading View pill.
+1. Select prose in a Markdown note and run `Add decision from selection` when you want a manual quote anchor.
+2. Place the cursor on a nonblank prose line, Markdown list item, or Markdown table data row and run `Add decision from current target` for a mobile-first no-selection flow.
+3. Run `Add decisions from list or table` to batch-create decisions from detected Markdown list items and table data rows in one atomic same-file write.
+4. Review and update the decision state from the adaptive manager: desktop opens the right sidebar, while phones open a full-screen manager tab with direct `Add current target` and `Batch add list/table` actions in the header. The Reading View pill and ribbon icon route to the same adaptive manager.
 
-`single` mode stores one selected choice. `multiple` mode stores a set. Reading View renders one summary pill in place of the raw fence, while Live Preview hides the fence and keeps quote highlights in the editor.
+`single` mode stores one selected choice. `multiple` mode stores a set. Batch creation defaults to `Approve` / `Reject` choices and a shared `Approve: {item}?` template, where `{item}` expands to a compact target label.
+
+Reading View renders one summary pill in place of the raw fence, while Live Preview hides the fence and keeps quote highlights in the editor.
+
+## Mobile notes
+
+- The manager and modals are responsive down to iPhone 13 mini width (`375x812` CSS px) and Samsung Galaxy A52-class width (`412x915` CSS px) with safe-area padding, sticky filters, and 48px phone controls.
+- Batch target review is paginated so large notes do not mount every detected target row at once, while the manager itself also renders decisions incrementally.
+- A note may now contain up to `2000` decisions in schema version `1`.
+- Automated tests cover the responsive CSS and the new phone-oriented flows, but this repository is not claiming physical device validation was performed.
 
 ## Tandem coexistence
 
@@ -79,7 +88,7 @@ The plugin refuses destructive repairs. If the fence JSON or schema is invalid, 
 
 ## Compatibility
 
-The manifest sets `"isDesktopOnly": false`, and the implementation uses mobile-compatible Obsidian APIs. Automated compatibility coverage runs in the test suite and build pipeline, but mobile support still needs real-device validation before calling it production-ready.
+The manifest sets `"isDesktopOnly": false`, and the implementation uses mobile-compatible Obsidian APIs only. Automated compatibility coverage runs in the test suite and build pipeline, but mobile support still needs real-device validation before calling it production-ready, especially for very large notes with hundreds or thousands of decisions.
 
 ## Installation
 
